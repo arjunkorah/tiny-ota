@@ -1,0 +1,5 @@
+build/
+*.o
+*.ota
+*.pem
+__pycache__/
