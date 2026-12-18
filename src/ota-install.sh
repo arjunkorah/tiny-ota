@@ -25,7 +25,7 @@ DEFAULT_ALLOWED_PATHS="/opt/app/ /usr/local/bin/ /etc/systemd/system/"
 DEFAULT_DENY_PATHS="/etc/tiny-ota/ /usr/local/bin/ota-install.sh /usr/local/bin/ota_daemon /etc/systemd/system/tiny-ota-recover.service /etc/systemd/system/tiny-ota-confirm.service"
 DEFAULT_ALLOWED_SERVICES="demo-app tiny-ota-selftest"
 
-conf_val() { sed -n "s/^$1=//p" "$CONF/device.conf" 2>/dev/null | head -1; }
+conf_val() { sed -n "s/^$1=//p" "$CONF/device.conf" 2>/dev/null | head -n 1; }
 THIS_DEVICE=${OTA_DEVICE:-$(conf_val device)}; THIS_DEVICE=${THIS_DEVICE:-generic-arm64}
 THIS_PRODUCT=${OTA_PRODUCT:-$(conf_val product)}; THIS_PRODUCT=${THIS_PRODUCT:-1001}
 
@@ -35,8 +35,8 @@ RESULT=$STATE/last_result.txt
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; echo "$*" >&2; }
 boot_id() { echo "${OTA_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)}"; }
-kv() { sed -n "s/^$1=//p" "$STATE/pending_confirm" 2>/dev/null | head -1; }
-current_version() { [ -f "$STATE/current" ] && sed -n 's/^version=//p' "$STATE/current" | head -1 || echo 0.0.0; }
+kv() { sed -n "s/^$1=//p" "$STATE/pending_confirm" 2>/dev/null | head -n 1; }
+current_version() { [ -f "$STATE/current" ] && sed -n 's/^version=//p' "$STATE/current" | head -n 1 || echo 0.0.0; }
 ver_num() { echo "$1" | awk -F. '{printf "%.0f", ((($1+0)*1000 + ($2+0))*1000 + ($3+0))*1000 + ($4+0)}'; }
 free_dir() { d=$1; while [ ! -d "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; echo "$d"; }
 df_line() { ${OTA_DF:-df} -Pk "$(free_dir "$1")" 2>/dev/null | awk 'NR==2 {print $1, $4}'; }
@@ -151,7 +151,7 @@ check_free_for_install() {
     bad=$(awk -v min="$MIN_FREE_KB" '
         { need[$1] += $2; have[$1] = $3; dir[$1] = (dir[$1] == "" ? $4 : dir[$1]) }
         END { for (d in need) if (need[d] + min > have[d]) printf "%s (need %d KB, have %d KB)\n", dir[d], need[d] + min, have[d] }
-    ' "$STAGE/space.dev" | head -1)
+    ' "$STAGE/space.dev" | head -n 1)
     [ -z "$bad" ] || reject "insufficient free space on $bad"
     return 0
 }
@@ -189,7 +189,7 @@ verify_package() {
 
     echo "$names" | grep -v '^MANIFEST' | grep -v '^payload/$' > "$STAGE/payload.names"
     if [ -s "$STAGE/payload.names" ]; then
-        tar -xf "$PKGCOPY" -C "$STAGE" -T "$STAGE/payload.names" 2>/dev/null || reject "cannot extract payloads"
+        tar -xf "$PKGCOPY" -C "$STAGE" $(cat "$STAGE/payload.names") 2>/dev/null || reject "cannot extract payloads"
     fi
 
     PKG_NAME=; PKG_VERSION=; PKG_DEVICE=; PKG_PRODUCT=; PKG_FORMAT=; PKG_MIN=0.0.0; NFILES=0
@@ -308,7 +308,7 @@ do_install() {
     verify_package "$1"
     check_free_for_install
     OLDV=$(current_version)
-    OLDNAME=$(sed -n 's/^name=//p' "$STATE/current" 2>/dev/null | head -1)
+    OLDNAME=$(sed -n 's/^name=//p' "$STATE/current" 2>/dev/null | head -n 1)
     BD=$BACKUPS/$(date +%Y%m%d-%H%M%S)-v$OLDV-$$
     mkdir -p "$BD/files" || reject "cannot create backup folder"
     : > "$BD/list"
