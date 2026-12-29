@@ -1,15 +1,18 @@
 # tiny-ota
 
-Minimal signed package updater for Embedded Linux (`openssl` ECDSA P-256 + POSIX `sh`).
+Signed package updater for small Linux targets (`openssl` ECDSA P-256 + POSIX `sh` + C11 TCP daemon).
 
-## Usage
+## Build daemon
 
 ```sh
-./tools/ota_pack.py keygen keys/
-./tools/ota_pack.py build --key keys/ota_signing_key.pem --out app.ota \
-  --name app --version 1.0.0 --device generic-arm64 --product 1001 \
-  --file build/app:/opt/app/bin/app:0755
-./src/ota-install.sh app.ota
+make
+./build/ota_daemon --port 5050 --installer /usr/local/bin/ota-install.sh
 ```
 
-Tested under `dash` and BusyBox `ash`/`tar` (`head -n 1`, expanded tar member list).
+## Installer usage
+
+```sh
+ota-install.sh app-2.0.1.ota
+ota-install.sh --verify app-2.0.1.ota
+ota-install.sh --status
+```

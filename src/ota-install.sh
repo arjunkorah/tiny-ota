@@ -182,6 +182,7 @@ verify_package() {
         esac
     done || reject "unexpected tar member"
     [ -z "$(echo "$names" | sort | uniq -d)" ] || reject "duplicate tar member"
+    tar -tvf "$PKGCOPY" 2>/dev/null | cut -c1 | grep -qv '^[-d]$' && reject "package contains symlink or special file"
 
     tar -xf "$PKGCOPY" -C "$STAGE" MANIFEST MANIFEST.sig 2>/dev/null || reject "MANIFEST or MANIFEST.sig missing"
     [ -f "$STAGE/MANIFEST" ] && [ -f "$STAGE/MANIFEST.sig" ] && [ ! -L "$STAGE/MANIFEST" ] && [ ! -L "$STAGE/MANIFEST.sig" ] || reject "invalid MANIFEST files"
@@ -250,7 +251,8 @@ verify_package() {
             command -v xz >/dev/null 2>&1 || reject "xz binary unavailable"
             xz -t "$STAGE/$member" >/dev/null 2>&1 || reject "corrupt xz payload for $path"
             osz=$(opt_get "$opts" size)
-            xz -dc "$STAGE/$member" > "$STAGE/$member.dec" 2>/dev/null || reject "xz decompress failed for $path"
+            xz -dc "$STAGE/$member" 2>/dev/null | head -c $((osz + 1)) > "$STAGE/$member.dec"
+            [ "$(wc -c < "$STAGE/$member.dec")" = "$osz" ] || reject "decompressed size mismatch for $path"
             rm -f "$STAGE/$member"
             got=$(sha256sum "$STAGE/$member.dec" | cut -d' ' -f1)
         else
