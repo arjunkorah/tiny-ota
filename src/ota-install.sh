@@ -4,6 +4,8 @@
 # Usage:
 #   ota-install.sh PACKAGE           verify, backup, install, health check, rollback on failure
 #   ota-install.sh --verify PACKAGE  verify signature, manifest, and hashes without modifying target
+#   ota-install.sh --recover         boot-time recovery: rollback interrupted install or unconfirmed trials
+#   ota-install.sh --confirm         post-boot confirmation: validate services stably, else rollback
 #   ota-install.sh --status          show last install result and current firmware version
 #
 # Exit codes: 0 ok, 1 rejected (no system changes), 2 rolled back, 3 busy/error
@@ -361,6 +363,15 @@ do_install() {
 
     rm -f "$STATE/installing"
     { echo "name=$PKG_NAME"; echo "version=$PKG_VERSION"; echo "time=$(date '+%F %T')"; } > "$STATE/current"
+    {
+        echo "backup=$BD"
+        echo "version=$PKG_VERSION"
+        echo "old_name=$OLDNAME"
+        echo "old_version=$OLDV"
+        echo "installed_boot=$(boot_id)"
+        echo "counted_boot="
+        echo "boots=0"
+    } > "$STATE/pending_confirm"
     { [ -n "$PKGCOPY" ] && mv -f "$PKGCOPY" "$STATE/current.ota" 2>/dev/null; } || cp "$1" "$STATE/current.ota" 2>/dev/null
     sync
     result OK "installed $PKG_NAME $PKG_VERSION"
@@ -371,19 +382,78 @@ do_install() {
     cleanup_stage; unlock; exit 0
 }
 
+restore_current_record() {
+    { echo "name=$(kv old_name)"; echo "version=$(kv old_version)"; echo "time=$(date '+%F %T')"; } > "$STATE/current"
+}
+
+do_recover() {
+    if [ -f "$STATE/installing" ]; then
+        BD=$(cat "$STATE/installing")
+        rollback_from "$BD" "$BD/restart.list"
+        rm -f "$STATE/installing" "$STATE/pending_confirm"
+        rm -rf "$STATE/stage"
+        result ROLLED_BACK "interrupted install recovered"
+    elif [ -f "$STATE/pending_confirm" ]; then
+        inst=$(kv installed_boot); cnt=$(kv counted_boot); boots=$(kv boots); bd=$(kv backup); now=$(boot_id)
+        if [ -n "$now" ] && [ "$now" != "$inst" ] && [ "$now" != "$cnt" ]; then
+            boots=$((boots + 1))
+            sed -e "s/^boots=.*/boots=$boots/" -e "s/^counted_boot=.*/counted_boot=$now/" "$STATE/pending_confirm" > "$STATE/pending_confirm.new" \
+                && sync && mv -f "$STATE/pending_confirm.new" "$STATE/pending_confirm"
+            if [ "$boots" -gt "${OTA_MAX_TRIAL_BOOTS:-2}" ]; then
+                PKG_VERSION=$(kv version)
+                rollback_from "$bd" "$bd/restart.list"
+                restore_current_record
+                result ROLLED_BACK "unconfirmed after $((boots - 1)) boots"
+                rm -f "$STATE/pending_confirm"
+            fi
+        fi
+    fi
+    unlock; exit 0
+}
+
+do_confirm() {
+    [ -f "$STATE/pending_confirm" ] || { unlock; exit 0; }
+    bd=$(kv backup); ver=$(kv version)
+    [ "$(boot_id)" = "$(kv installed_boot)" ] && { unlock; exit 0; }
+    step=${OTA_CONFIRM_STEP:-5}; stable=0; waited=0; badsvc=
+    while [ "$waited" -lt "${OTA_CONFIRM_SECONDS:-180}" ]; do
+        badsvc=
+        [ -f "$bd/restart.list" ] && while IFS= read -r svc; do
+            $SYSTEMCTL is-active --quiet "$svc" || { badsvc=$svc; break; }
+        done < "$bd/restart.list"
+        if [ -z "$badsvc" ]; then stable=$((stable + step)); else stable=0; fi
+        [ "$stable" -ge "${OTA_CONFIRM_STABLE:-30}" ] && break
+        sleep "$step"; waited=$((waited + step))
+    done
+    if [ "$stable" -ge "${OTA_CONFIRM_STABLE:-30}" ]; then
+        log "CONFIRMED $ver"
+        echo "confirmed=$(date '+%F %T')" >> "$STATE/current"
+        rm -f "$STATE/pending_confirm"
+        unlock; exit 0
+    fi
+    PKG_VERSION=$ver
+    rollback_from "$bd" "$bd/restart.list"
+    restore_current_record
+    result ROLLED_BACK "post-boot confirmation failed (${badsvc:-service down})"
+    rm -f "$STATE/pending_confirm"
+    unlock; exit 2
+}
+
 case "$1" in
     --status)
         cat "$RESULT" 2>/dev/null || echo "no result recorded"
         [ -f "$STATE/current" ] && { echo "--- current:"; cat "$STATE/current"; }
         exit 0
         ;;
+    --recover) lock; do_recover ;;
+    --confirm) lock; do_confirm ;;
     --verify)
         lock; OTA_NO_RESULT=1; verify_package "$2"
         result VERIFIED "package valid"
         cleanup_stage; unlock; exit 0
         ;;
     "")
-        echo "usage: $0 PACKAGE | --verify PACKAGE | --status" >&2
+        echo "usage: $0 PACKAGE | --verify PACKAGE | --recover | --confirm | --status" >&2
         exit 3
         ;;
     *) lock; do_install "$1" ;;

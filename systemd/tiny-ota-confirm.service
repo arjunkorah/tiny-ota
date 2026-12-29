@@ -1,0 +1,10 @@
+[Unit]
+Description=tiny-ota post-boot trial confirmation
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ota-install.sh --confirm
+
+[Install]
+WantedBy=multi-user.target
